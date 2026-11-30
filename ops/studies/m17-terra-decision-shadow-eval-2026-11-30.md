@@ -79,3 +79,123 @@ as the live prompt.
   their dossiers.
 - **The research vendors are live** and outside the Postgres budget ledger; Firecrawl has
   answered 402 since 25 Nov (Sol eval §9).
+
+## 2. Route, effort, schemas and price (checked before any decision run)
+
+Probed 2026-11-30, 12:05–12:20 IST (`~/campaign/m17/terra-eval/probe-*.txt`).
+
+**No "Terra Pro".** `global.`, `us.` and bare `openai.gpt-6.1-terra-pro` (and `-pro-v1`,
+`gpt-6.1-pro`) all answer 400 "The provided model identifier is invalid". The AWS model card
+for GPT-6.1 Terra (read 2026-11-30) and the AWS Price List API (offer
+AmazonBedrockFoundationModels, us-east-1, publicationDate 2026-11-23) name no Pro variant; the
+price list's OpenAI models are GPT-5.4, 5.5, 5.6 Luna/Sol/Terra, 6 Astra/Luna/Sol, 6.1 Sol/Terra,
+6.2 Astra/Sol and two Daybreak 5.6 Sol builds. Mantle lists only `openai.gpt-6.1-terra` and
+`openai.gpt-5.6-terra`. So the test is of `gpt-6.1-terra` at its highest effort.
+
+**Route.** `gpt-6-1-terra` in `analyst/llm/bedrock_models.yaml`: adapter `openai_chat`,
+`global.openai.gpt-6.1-terra` on bedrock-runtime's OpenAI-compatible Chat Completions, the Sol
+pattern; Opus 5.5 on Bedrock, then on the CLI, behind it. A system message is honoured on this
+path (probe: a system prompt "reply PELICAN" overrode the user's question).
+
+**Effort: `max`.** Terra's 400 for `minimal` says "Supported values are: 'none', 'low', 'medium',
+'high', and 'xhigh'", but `max` answers 200, and it is not a silent alias: on the same
+probability problem, two trials each, Terra reasoned 2,588 / 3,624 tokens at `max` against
+1,024 / 1,497 at `xhigh`, 633 / 1,004 at `high` and 637 / 496 at `medium` (24–32 s at `max`
+against 11–15 s at `xhigh`). `max` is the highest effort it really accepts, so the shadow runs
+there: `effort.yaml` gains a call type `decision_max: max` that only `gpt-6-1-terra` serves.
+Opus and Sol stay at `decision` (high), which the new test pins. Opus decides at `high` live, so
+this run compares Terra at its top effort with Opus at its live one, as the owner asked.
+
+**Output ceiling.** `max_completion_tokens` is accepted at 128,000, 131,072, 200,000 and
+400,000 (not enforced at the request); the model card gives 128,000 output tokens and a
+1,050,000-token context. The route says 128,000.
+
+**Schemas.** Terra accepts both live M17 schemas exactly as the managers send them
+(`structured_output_schema` of `schemas.research_tool(limits)` and `schemas.decision_tool()`)
+as strict `json_schema`, first time, no change. It writes the prompt cache implicitly, as Sol
+does (a 1,299-token decision probe reported `cache_write_tokens` 1,297). The model card lists
+explicit prompt caching for Terra on the **Responses API only**; Chat Completions gets the
+implicit cache.
+
+**Price.** From the AWS model card (Standard tier, commercial regions, short context ≤ 272 K
+input) and the Price List API, per MTok:
+
+| Profile | Input | Cache write (30 min) | Cache read | Output |
+|---|---:|---:|---:|---:|
+| Global CRIS (`global.openai.gpt-6.1-terra`, used) | 1.00 | 1.25 | 0.05 | 5.00 |
+| US CRIS / in-region (`us.openai.gpt-6.1-terra`) | 1.10 | 1.375 | 0.055 | 5.50 |
+| *GPT-6.1 Sol, Global* | *2.00* | *2.50* | *0.10* | *10.00* |
+| *Opus 5.5, Global* | *4.00* | *5.00* | *0.20* | *20.00* |
+
+Both Terra rows are on the dated card (`accounting/model_prices.yaml`, schedule
+`bedrock-claude-5-5-us-east-1`) with their citation, committed before any metered call.
+Terra is half of Sol and a quarter of Opus per token in every bucket.
+
+**Hashes.** No roster role names Terra. The 21 books' `mandate_hash` are unchanged: the Sol
+evaluation's pin (`test_fm_sol_shadow`) still passes, and `test_fm_terra_shadow` re-asserts it
+alongside the route, the effort, the price and the refusal of the override outside
+`--dry-run --memory`.
+
+## 3. Why Sol answered NO_ACTION: a model choice, not an adapter defect
+
+Diagnosed 12:12–12:41 IST, before any Terra session ran, on one manager-session: 26 Nov, the
+breakout manager (FM-SWING-BRK-10L), Sol deciding.
+
+**Method.** A wrapper (`~/campaign/m17/terra-eval/capture_run.py`) runs `fm_job` unchanged
+(`--dry-run --memory --past-session --decision-model gpt-6-1-sol`) and records the exact JSON
+body each GPT-6.1 request carries and the response, and on the Anthropic path the conversation,
+system prompt and output schema; it stops after the first final-round answer. That final request
+was then replayed through the real `BedrockLLM.complete` (Bedrock only, no CLI fallback) to Sol,
+Terra and Opus (`replay.py`), unchanged and in two variants.
+
+**The request the adapter sends** for Sol's final round:
+`{model: global.openai.gpt-6.1-sol, messages: [system, user], max_completion_tokens: 64000,
+response_format: {type: json_schema, strict: true, name: manager_decisions, description, schema},
+reasoning_effort: high}`. Against the Anthropic path for Opus (`system`, one user message,
+`output_config: {effort: high, format: json_schema}`, adaptive thinking, the same 64,000
+ceiling), checked point by point:
+
+- **System prompt and roles.** The same 488-character system prompt is sent as a `system`
+  message, and the model honours it (§2 probe). The user message is the same 211,885-character
+  brief on both paths.
+- **Decision instructions.** All present, verbatim: "For every researched candidate: BUY, WATCH
+  or PASS", the memo order, the Amendment 3 rule, and the closing "If you decide nothing today,
+  return the `NO_ACTION` form with your one-line reason. That is a complete and acceptable
+  answer."
+- **Schema.** Byte-identical on both paths (`structured_output_schema(decision_schema())`):
+  every key required, optional values nullable through `anyOf` with `null`, enums intact, no
+  constraint dropped. Strict mode accepted it first time; nothing was translated away.
+- **Token limits.** The answer stopped with `finish_reason: stop` after 1,651 output tokens, of
+  which 1,513 reasoning, against a 64,000 ceiling. Nothing was truncated.
+
+**Replays of that one request** (same session, same research, same bytes):
+
+| Model / variant | Answer | Decisions | Output tokens (reasoning) | Seconds |
+|---|---|---|---:|---:|
+| Sol, as captured (the run itself) | NO_ACTION | 0 | 1,651 (1,513) | — |
+| Sol, as is, replay 1 | NO_ACTION | 0 | 1,077 (907) | 23 |
+| Sol, as is, replay 2 | NO_ACTION | 0 | 1,046 (884) | 20 |
+| Sol, schema keys reordered (`decisions` first, `no_action` last) | NO_ACTION | 0 | 1,740 (1,552) | 29 |
+| **Terra, as is** (`max`) | decided | 12: 1 BUY, 6 WATCH, 5 PASS | 34,794 (21,438) | 296 |
+| **Opus 5.5, as is** (Anthropic path, `high`) | decided | 12: 1 BUY, 2 WATCH, 9 PASS | 14,557 | 179 |
+| Sol, **prompt variant** (NO_ACTION only if no candidate was researched) | decided | 12: 6 WATCH, 6 PASS | 16,315 (3,055) | 172 |
+
+**Finding.** The `openai_chat` path does not make NO_ACTION the easy way out. On the identical
+request, Terra and Opus both wrote a memo and a probability for all 12 researched names, and both
+bought the same one (Garware Hi-Tech, INE291A01017, p 0.532 and 0.53 on the S3.small.NEUTRAL.h20
+cell). Reordering the schema did not move Sol. Only narrowing the NO_ACTION sentence did: then
+Sol wrote 12 memos (no BUY). Sol's NO_ACTION is **a genuine model choice**: it reads "If you
+decide nothing today" as "if you place no order", and with a cost-hurdle argument it places none.
+No adapter fix was needed, so the Sol result of 27 Nov stands as measured; its §10 conclusion
+(the prompt question has to be settled before a Sol cohort) is confirmed.
+
+Sol's own reason in the run: "Retain cash in NEUTRAL [F:market.state]. The genuine
+volume-breakout candidate is vetoed by reported rising promoter pledge [S:cecad6…]. Garware's
+constructive pullback remains below its short-term average [F:INE291A01017.dist_sma20]; await
+demand-backed recovery. No researched entry offers sufficiently confirmed upside after costs to
+justify an order today."
+
+Two side observations from the same calls: Sol's implicit cache **does** read an identical
+request sent again (replays 1 and 2 read all 73,526 prompt tokens), consistent with the 27 Nov
+finding that it does not read a prefix of a longer one; and the same text is 73,528 prompt
+tokens for the GPT-6.1 tokenizer against 103,405 for Opus.
