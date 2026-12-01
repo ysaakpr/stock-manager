@@ -1,5 +1,7 @@
 # M17 decision model shadow evaluation: GPT-6.1 Terra (max effort) against Opus 5.5, 2026-11-30
 
+**Status: Decided 2026-12-01: not adopted (D47).** Opus 5.5 stays the only decider; no Terra cohort.
+
 **Question.** Does OpenAI GPT-6.1 Terra on Amazon Bedrock, at its highest reasoning effort, bring
 a significant cost saving or better decisions as the **decision** model of the M17 AI fund
 managers, against Claude Opus 5.5 (the live decider)? Owner request 2026-11-30: "test using

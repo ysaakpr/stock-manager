@@ -1,5 +1,7 @@
 # M17 decision model shadow evaluation: GPT-6.1 Sol against Opus 5.5, 2026-11-27
 
+**Status: Decided 2026-12-01: not adopted (D47).** Opus 5.5 stays the only decider; no Sol cohort.
+
 **Question.** Could OpenAI GPT-6.1 Sol on Amazon Bedrock replace Claude Opus 5.5 as the
 **decision** model of the M17 AI fund managers? Owner go 2026-11-27 (chat: "Go with recommended
 approach"). This is an evaluation only. No live manager, roster model, `mandate_hash` or the main

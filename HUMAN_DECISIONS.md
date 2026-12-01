@@ -1282,6 +1282,44 @@ in the stored index). Sized request-free from L0: 2,101 entries, 610 with no XBR
 1,491 filings over 1,195 distinct documents. Part (b), the shareholding master's other IDs for four
 of the names, stays open.
 
+### D47 — M17 decision model after the GPT-6.1 Sol and Terra shadow evaluations → **ANSWERED (owner, 2026-12-01): "go with your recommended approach".**
+
+Two shadow evaluations asked whether an OpenAI model on Bedrock could decide for the M17 managers
+in place of, or alongside, Claude Opus 5.5. Each re-ran past sessions as `fm_job --dry-run
+--memory` rehearsals, persisted nothing, and was judged against criteria committed before its
+first decision run:
+* **GPT-6.1 Sol** at `high`, 6 sessions, 18–26 Nov (`ops/studies/m17-sol-decision-shadow-eval-2026-11-27.md`,
+  PR #191);
+* **GPT-6.1 Terra** at `max`, 4 sessions, 23–27 Nov (`ops/studies/m17-terra-decision-shadow-eval-2026-11-30.md`,
+  PR #192).
+
+Ruled:
+* **Opus 5.5 remains the sole M17 decision model.** The roster, prompts, rails and the 21 mandate
+  hashes are unchanged.
+* **Sol is not adopted.** It answered `NO_ACTION` in all 24 manager runs, so it made no decision that
+  could be compared or scored (0 % of Opus's candidates), at 53 % of Opus's decision cost ($2.86 against
+  $5.37 a night).
+* **Terra is not adopted.** It answered `NO_ACTION` in 10 of 16 manager runs, decided 35 % of Opus's
+  candidates (bar 70 %) and agreed on 63 % of actions with live Opus (bar 65 %), at 71 % of Opus's
+  decision cost ($3.83 a night). Where it did decide, it matched Opus on the same evidence (83 % same
+  action, 97 % same side of BUY).
+* **Neither gets a parallel cohort.** No new manager ids, no Amendment 7.
+* **The shadow-test tooling is kept for the next candidate model.** This means:
+  * `fm_job`'s `--decision-model`, `--past-session` and `--journal-out` flags, each refused unless
+    `--dry-run --memory` is set;
+  * the `openai_chat` cache-write bucket and reasoning-token log field;
+  * the hash pin `tests/unit/test_fm_sol_shadow.py`;
+  * a byte pin on the live Luna digest and research requests, `tests/unit/test_luna_request_pinned.py`.
+* **The `gpt-6-1-sol` and `gpt-6-1-terra` routes stay as capability, like `deepseek-v3-2`.** They stay
+  routed in `bedrock_models.yaml`, priced in `model_prices.yaml` and mapped in `effort.yaml`, and no
+  roster role or caller names them.
+
+What it changes: the two studies and the tooling land on main in one PR, and #191 and #192 are
+closed unmerged. Nothing live changes: the Luna digest and research requests are byte-identical to
+main's, and every live role keeps its effort. If a candidate is shadowed again, the order both studies
+give still applies: settle the prompt first, because the narrowed `NO_ACTION` sentence is a
+`mandate_hash` input, then run a shadow, and only then consider an A/B. Task M17.
+
 ---
 
 ## Coming up
