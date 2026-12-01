@@ -985,14 +985,17 @@ def _wire(
 ) -> M17SessionResult:
     from analyst.fundmanager.digest import DIGEST_DIR
 
-    if past_session and not memory:
+    # Every rehearsal flag needs both --dry-run and --memory: --memory alone keeps nothing either,
+    # but it decides under the live stream's name, and a rehearsal never does (D-entry 2026-12-01).
+    if past_session and not (memory and dry_run):
         raise M17JobError(
-            "--past-session moves the managers' deadline and is for a --memory rehearsal only; "
-            "a persisted run keeps the 08:30 IST deadline"
+            "--past-session moves the managers' deadline and is for a --dry-run --memory "
+            "rehearsal only; a persisted run keeps the 08:30 IST deadline"
         )
-    if journal_out is not None and not memory:
+    if journal_out is not None and not (memory and dry_run):
         raise M17JobError(
-            "--journal-out writes a --memory rehearsal's journal; a persisted run has the real one"
+            "--journal-out writes a --dry-run --memory rehearsal's journal; a persisted run has "
+            "the real one"
         )
     provider = m17_provider(settings, stub=stub_llm, memory=memory)
     _LOG.info("fm_world.provider", provider=provider.value, memory=memory, dry_run=dry_run)

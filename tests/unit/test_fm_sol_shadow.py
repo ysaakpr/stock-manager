@@ -177,3 +177,21 @@ def test_the_override_changes_only_the_decision_model_and_only_in_the_copy() -> 
 def test_the_past_session_deadline_is_refused_on_a_persisted_run() -> None:
     with pytest.raises(M17JobError, match="--memory rehearsal only"):
         main(["--dry-run", "--session", "2026-11-26", "--past-session"])
+
+
+@pytest.mark.parametrize(
+    "mode",
+    [["--dry-run"], ["--memory"], []],
+    ids=["dry-run-only", "memory-only", "persisted-live"],
+)
+@pytest.mark.parametrize(
+    "flag",
+    [["--past-session"], ["--journal-out", "/nonexistent/rehearsal.jsonl"]],
+    ids=["past-session", "journal-out"],
+)
+def test_every_rehearsal_flag_is_refused_outside_dry_run_memory(
+    mode: list[str], flag: list[str]
+) -> None:
+    """Both --dry-run and --memory, or nothing is read: the flags never reach a live session."""
+    with pytest.raises(M17JobError, match="--dry-run --memory rehearsal"):
+        main([*mode, "--session", "2026-11-26", *flag])

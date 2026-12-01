@@ -1902,15 +1902,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--past-session",
         action="store_true",
-        help="with --memory: rehearse a past session, its 08:30 IST deadline moved to 12 h from "
-        "now (the real one has gone by); refused on a persisted run",
+        help="with --dry-run --memory: rehearse a past session, its 08:30 IST deadline moved to "
+        "12 h from now (the real one has gone by); refused otherwise",
     )
     parser.add_argument(
         "--journal-out",
         type=Path,
         default=None,
         metavar="JSONL",
-        help="with --memory: write the rehearsal's in-memory journal here, one entry a line",
+        help="with --dry-run --memory: write the rehearsal's in-memory journal here, one entry a "
+        "line; refused otherwise",
     )
     args = parser.parse_args(argv)
     result = cli_run(
