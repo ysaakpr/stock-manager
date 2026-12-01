@@ -92,7 +92,7 @@ def luna_research_requests(tmp_path: Path) -> Sequence[httpx.Request]:
     vendors = Vendors(
         tmp_path / "vendors", {BRAVE_URL: _json(_fixture("brave", "web_search.json"))}
     )
-    search: Mapping[str, Any] = {
+    search: dict[str, Any] = {
         "type": "function_call",
         "call_id": "call_1",
         "name": "web_search",
