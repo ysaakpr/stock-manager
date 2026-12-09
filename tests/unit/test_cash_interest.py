@@ -144,11 +144,11 @@ def test_carry_forward_needs_a_scheduled_decision(tmp_path: Path) -> None:
         load_repo_rate_schedule(path)
 
 
-def test_live_schedule_carries_5_50_to_the_december_2026_mpc() -> None:
-    # RBI prid=63742: "The next meeting of the MPC is scheduled for December 2 to 4, 2026."
-    assert SCHEDULE.repo_rate(date(2026, 12, 3)) == Decimal("0.055")
+def test_live_schedule_carries_6_00_to_the_february_2027_mpc() -> None:
+    # RBI prid=64116: "The next meeting of the MPC is scheduled for February 3 to 5, 2027."
+    assert SCHEDULE.repo_rate(date(2027, 2, 4)) == Decimal("0.06")
     with pytest.raises(RepoRateCoverageError):
-        SCHEDULE.repo_rate(date(2026, 12, 4))
+        SCHEDULE.repo_rate(date(2027, 2, 5))
 
 
 def test_known_rate_changes_take_effect_on_their_date() -> None:
@@ -163,9 +163,22 @@ def test_october_2026_mpc_hike_is_in_force_from_its_announcement() -> None:
     assert SCHEDULE.repo_rate(date(2026, 10, 6)) == Decimal("0.0525")
     assert SCHEDULE.repo_rate(date(2026, 10, 7)) == Decimal("0.055")
     assert SCHEDULE.repo_rate(date(2026, 10, 9)) == Decimal("0.055")
+    october = next(c for c in SCHEDULE.changes if c.effective_from == date(2026, 10, 7))
+    assert october.provenance is Provenance.VERIFIED
+    assert "prid=63742" in october.source
+
+
+def test_december_2026_mpc_hike_is_in_force_from_its_announcement_and_not_before() -> None:
+    # RBI press release prid=64116 (MPC 2-4 Dec 2026): repo raised 50 bp to 6.00%. A session
+    # already run before the 4th keeps 5.50% — the row only prices days on or after it.
+    assert SCHEDULE.coverage_through >= date(2026, 12, 6)
+    assert SCHEDULE.repo_rate(date(2026, 12, 3)) == Decimal("0.055")
+    assert SCHEDULE.repo_rate(date(2026, 12, 4)) == Decimal("0.06")
+    assert SCHEDULE.repo_rate(date(2026, 12, 9)) == Decimal("0.06")
     latest = SCHEDULE.changes[-1]
+    assert latest.effective_from == date(2026, 12, 4)
     assert latest.provenance is Provenance.VERIFIED
-    assert "prid=63742" in latest.source
+    assert "prid=64116" in latest.source
 
 
 def test_earning_rate_is_repo_less_fifty_basis_points() -> None:
