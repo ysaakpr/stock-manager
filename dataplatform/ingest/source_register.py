@@ -283,6 +283,13 @@ class Source(BaseModel):
     plan_row: str
     description: str
     host: str
+    #: Further hosts this one source may fetch from, beyond `host` — for an exchange that moves a
+    #: feed's documents to a new domain while its index still links some of the old ones
+    #: (`nse_xbrl_filing`: NSE's `nsearchives.nseindia.in` since 2026-11-14, owner go 2026-12-12).
+    #: Each one needs its own `hosts:` record (refused at load otherwise), and each is a separate
+    #: host to the fetcher: its own robots record, spacing, 403 watch and lease. Empty for every
+    #: other source, so `HostMismatchError` still refuses any URL off the listed hosts.
+    extra_hosts: list[str] = Field(default_factory=list)
     method: str
     url_template: str
     verified_url: str
@@ -338,6 +345,20 @@ class Source(BaseModel):
         if self.paused is not None and self.status is Status.DECLINED:
             raise ValueError(f"{self.id}: DECLINED is permanent; it cannot also be paused")
         return self
+
+    @model_validator(mode="after")
+    def _extra_hosts_are_distinct(self) -> Self:
+        """An extra host is a second host, named once — never the primary again, never twice."""
+        if self.host in self.extra_hosts:
+            raise ValueError(f"{self.id}: extra_hosts repeats its primary host {self.host}")
+        if len(set(self.extra_hosts)) != len(self.extra_hosts):
+            raise ValueError(f"{self.id}: extra_hosts names a host twice: {self.extra_hosts}")
+        return self
+
+    @property
+    def hosts(self) -> tuple[str, ...]:
+        """Every host this source may fetch from: the primary `host` first, then `extra_hosts`."""
+        return (self.host, *self.extra_hosts)
 
     @property
     def is_paused(self) -> bool:
@@ -405,6 +426,24 @@ class SourceRegister(BaseModel):
                 raise ValueError(
                     f"{source.id}: declined on robots rule {rule!r}, which is not in the robots "
                     f"record for {source.host}"
+                )
+        return self
+
+    @model_validator(mode="after")
+    def _extra_hosts_have_robots_records(self) -> Self:
+        """An extra host with no `hosts:` record is refused at load, not only by `problems`.
+
+        Criterion 3 below reports a primary host with no record; an extra host is checked here as
+        well, at construction, because it exists only to widen what one source may fetch, and a
+        widening nobody has read the robots.txt for must not even load.
+        """
+        known = {record.host for record in self.hosts}
+        for source in self.sources:
+            missing = [host for host in source.extra_hosts if host not in known]
+            if missing:
+                raise ValueError(
+                    f"{source.id}: extra host(s) {missing} have no robots record in `hosts:`; "
+                    "add one with the robots.txt evidence first (AGENTIC_CONTEXT §8)"
                 )
         return self
 
@@ -508,7 +547,7 @@ def _acceptance_problems(reg: SourceRegister) -> Iterator[str]:
             yield f"{source.id}: marked VERIFIED but carries a failure_note"
 
     # Criterion 3 — robots was checked per host, and the register says what it permits.
-    for host in {s.host for s in reg.sources}:
+    for host in {host for s in reg.sources for host in s.hosts}:
         policy = reg.host_policy(host)
         if policy is None:
             yield f"host {host} is used by a source but has no robots record"
