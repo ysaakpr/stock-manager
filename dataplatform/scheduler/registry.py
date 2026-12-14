@@ -44,6 +44,7 @@ __all__ = [
     "FAILURE_ALERTS",
     "FBIL_REFERENCE_RATES",
     "FUNDAMENTALS_FORWARD",
+    "FUNDAMENTALS_HOST_REFETCH",
     "FUNDAMENTALS_LINEAGE_BACKFILL",
     "INDEX_CLOSE_EVENING",
     "INDEX_PRESS_REFRESH",
@@ -78,6 +79,7 @@ __all__ = [
     "failure_alerts",
     "fbil_reference_rates",
     "fundamentals_forward",
+    "fundamentals_host_refetch",
     "index_close_evening",
     "l0_backup",
     "l0_s3_sync",
@@ -1331,10 +1333,48 @@ FUNDAMENTALS_LINEAGE_BACKFILL = Job(
 )
 
 
+def fundamentals_host_refetch(context: JobContext) -> None:
+    """DQ-XBRL, one-shot: the results filings refused on NSE's new archive host since 14 Nov.
+
+    What it does: re-reads every done integrated-index window since 2026-11-14 from L0 and drives
+    each filing not yet published — the ones `HostMismatchError` refused while
+    `nsearchives.nseindia.in` was unregistered — through the forward job's runner, under the NSE
+    leases, at the fetcher's polite rate. See `fundamentals_host_refetch`.
+    What it assumes: the register lists the `.in` host for `nse_xbrl_filing` (owner go 2026-12-12).
+    What it never does: request an index page, make more than 600 document requests, run on any day
+    but Mon 2026-12-14, run twice, or start a filing after 17:45 IST. The import is deferred like
+    the others.
+    """
+    from dataplatform.ingest.fundamentals_host_refetch import run_fundamentals_host_refetch_job
+
+    run_fundamentals_host_refetch_job(context)
+
+
+#: One-shot (owner go 2026-12-12): 15:00 IST on Mon 2026-12-14, the fallback for an operator's
+#: `run-once` right after the deploy — whichever starts first runs, the other finds it in `job_run`
+#: and returns. ~530 documents at 2.5 s is ~25 minutes; its own deadline stops starting filings at
+#: 17:45, and the 15-minute grace plus the 2h45m budget end by 18:00, before `shareholding_poll`
+#: takes www.nseindia.com at 18:05. No daytime job holds an NSE host.
+FUNDAMENTALS_HOST_REFETCH = Job(
+    name="fundamentals_host_refetch",
+    cron="0 15 14 12 *",
+    fn=fundamentals_host_refetch,
+    timeout=timedelta(hours=2, minutes=45),
+    description=(
+        "One-shot DQ-XBRL: re-fetch the results XBRL filings refused on nsearchives.nseindia.in "
+        "since 2026-11-14 (Mon 14 Dec 2026 only, at most 600 document requests)"
+    ),
+    misfire_grace=timedelta(minutes=15),
+    registered_at=datetime(2026, 12, 14, 12, 0, tzinfo=IST),
+)
+
+
 #: Jobs that fire on named dates only, not on a recurring cadence. Their crons repeat a year apart,
 #: past the health `LOOKBACK`, which is right: once their dates are behind them nothing is owed.
 #: `test_scheduler_coverage` holds every *other* job to a gap inside the lookback.
-ONE_SHOT_JOBS: frozenset[str] = frozenset({FUNDAMENTALS_LINEAGE_BACKFILL.name})
+ONE_SHOT_JOBS: frozenset[str] = frozenset(
+    {FUNDAMENTALS_LINEAGE_BACKFILL.name, FUNDAMENTALS_HOST_REFETCH.name}
+)
 
 
 def postgres_backup(context: JobContext) -> None:
@@ -1522,6 +1562,7 @@ def default_registry() -> JobRegistry:
             M17_FUND_MANAGERS,
             FUNDAMENTALS_FORWARD,
             FUNDAMENTALS_LINEAGE_BACKFILL,
+            FUNDAMENTALS_HOST_REFETCH,
             POSTGRES_BACKUP,
             L0_BACKUP,
             L0_S3_SYNC,

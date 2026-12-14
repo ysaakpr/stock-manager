@@ -103,6 +103,8 @@ __all__ = [
     "forward_deadline",
     "integrated_watermark",
     "plan_forward",
+    "read_index_rows",
+    "reread_plan",
     "run_forward_plan",
     "run_fundamentals_forward",
     "run_fundamentals_forward_job",
@@ -304,6 +306,35 @@ def plan_forward(
     return ForwardPlan(watermark=watermark, through=through, new=new, reread=reread)
 
 
+def reread_plan(
+    rows: Sequence[IndexPageRow],
+    *,
+    since: date,
+    through: date,
+    pages: int = integrated.DEFAULT_PAGES_PER_MONTH,
+) -> ForwardPlan | None:
+    """A re-read-only plan: every done window ending on or after `since`, and no new days.
+
+    What it does: the same re-read `plan_forward` makes for its last `REREAD_DAYS`, over a span the
+    caller names — each done window under its own key, so the runner re-parses its pages from L0
+    and drives every entry not yet `PUBLISHED`. For a one-off catch-up of filings the nightly
+    horizon has already passed (`fundamentals_host_refetch`).
+    What it assumes: `through` is a complete dissemination day.
+    What it never does: plan a new window — so a run of it requests no index page — or a window
+    that is not done. `None` when no done window falls in the span.
+    """
+    if since > through:
+        raise ValueError(f"since {since} is after through {through}")
+    watermark = integrated_watermark(rows, pages=pages)
+    if watermark is None:
+        raise NoWatermarkError(f"no {integrated.SOURCE_ID} window is complete in sync_state")
+    _, done = _windows(rows, pages)
+    reread = tuple(sorted(w for w in done if w.to_date >= since and w.from_date <= through))
+    if not reread:
+        return None
+    return ForwardPlan(watermark=watermark, through=through, new=None, reread=reread)
+
+
 def forward_deadline(start: datetime) -> datetime:
     """When a run that began at `start` stops starting units.
 
@@ -324,7 +355,7 @@ _INDEX_ROWS_SQL: Final = (
 )
 
 
-def _read_rows(settings: Settings) -> list[IndexPageRow]:
+def read_index_rows(settings: Settings) -> list[IndexPageRow]:
     """Every integrated-index page row, read-only. No lease is held while this runs."""
     with connection(settings) as conn:
         rows = conn.execute(_INDEX_ROWS_SQL, (integrated.SOURCE_ID,)).fetchall()
@@ -351,15 +382,20 @@ def run_forward_plan(
     *,
     should_stop: Callable[[], bool],
     transport: Transport | None = None,
+    command: str = COMMAND,
+    requeues: bool = True,
+    max_filings: int | None = None,
 ) -> FundamentalsBackfillReport:
-    """Drive `plan` through the campaign's runner with the real wiring, under both NSE leases.
+    """Drive `plan` through the campaign's runner with the real wiring, under the NSE leases.
 
     What it does: takes the leases, then opens the runner's connection, resolves the universe and
     runs every window's pages — the new days fetched, the re-read windows parsed from L0.
     What it assumes: `should_stop` is the job's deadline; the runner checks it between units.
     What it never does: open its connection before the leases are held, so a host another driver
     holds refuses the run with nothing written. `transport` is a test seam: `None` is the network.
-    Per-filing commits, exactly as a fetching campaign run.
+    Per-filing commits, exactly as a fetching campaign run. `command` names the lease holder;
+    `requeues=False` leaves the one-time re-queues to the nightly job; `max_filings` caps the
+    filings the runner attempts (a resume-skip is not an attempt).
     """
     calendar = trading_calendar()
     units = _units(plan)
@@ -374,7 +410,7 @@ def run_forward_plan(
         leased_fetcher(
             LEASED_HOSTS,
             clock=clock,
-            command=COMMAND,
+            command=command,
             settings=settings,
             register=load_register(),
             l0=l0,
@@ -414,6 +450,7 @@ def run_forward_plan(
                 master, calendar, session_loader(l0, data_root=settings.data_root)
             ),
             clock=clock,
+            max_filings=max_filings,
         )
         _LOG.info(
             "fundamentals_forward.plan_start",
@@ -427,7 +464,7 @@ def run_forward_plan(
         report = runner.run(units)
         # The one-time re-queues ride behind tonight's windows, on the same leases and limiter,
         # and only on a run that got through them: a parked or stopped run leaves them owed.
-        if not report.parked and not should_stop():
+        if requeues and not report.parked and not should_stop():
             items = pending_items(conn, clock.today())
             if items:
                 _LOG.info(
@@ -449,7 +486,7 @@ RunPlan = Callable[..., FundamentalsBackfillReport]
 def run_fundamentals_forward(
     context: JobContext,
     *,
-    read_rows: Callable[[Settings], Sequence[IndexPageRow]] = _read_rows,
+    read_rows: Callable[[Settings], Sequence[IndexPageRow]] = read_index_rows,
     run_plan: RunPlan = run_forward_plan,
 ) -> FundamentalsBackfillReport | None:
     """One forward run: plan from the watermark to yesterday, run it, fail loud if it fell short.
