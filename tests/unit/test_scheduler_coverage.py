@@ -235,7 +235,7 @@ def test_a_perishable_source_is_captured_every_weekday_on_a_one_session_budget(
 
 def _hosts_of(job: Job) -> set[str]:
     register = {row.id: row for row in load_register().sources}
-    return {register[source].host for source in job.covers if source in register}
+    return {host for source in job.covers if source in register for host in register[source].hosts}
 
 
 def _windows(job: Job, start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
@@ -287,7 +287,9 @@ def test_a_capture_job_never_runs_while_another_job_holds_one_of_its_hosts(job: 
 
 # ── the fundamentals forward job (M14.3) ────────────────────────────────────────────────────
 
-NSE_HOSTS: Final = frozenset({"www.nseindia.com", "nsearchives.nseindia.com"})
+NSE_HOSTS: Final = frozenset(
+    {"www.nseindia.com", "nsearchives.nseindia.com", "nsearchives.nseindia.in"}
+)
 
 #: Jobs that lease an NSE host without every such host showing in their `covers` — `bse_ca_sweep`
 #: runs `ca_refresh`'s NSE request under a lease on `www.nseindia.com` but covers only the BSE
@@ -301,6 +303,7 @@ NSE_LEASE_HOLDERS_BY_BODY: Final = frozenset(
         "eod_pipeline",
         "identity_refresh",
         "fundamentals_lineage_backfill",
+        "fundamentals_host_refetch",
     }
 )
 

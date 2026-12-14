@@ -479,8 +479,8 @@ class Settings(BaseSettings):
     #: Hosts the scheduler owns (their own leases and request budgets; BSE is paused, D29). The
     #: fetch tool refuses each one and every subdomain of it; search results may still name them.
     websearch_blocked_hosts: str = Field(
-        default="nseindia.com,nsearchives.nseindia.com,bseindia.com,api.bseindia.com,"
-        "niftyindices.com",
+        default="nseindia.com,nsearchives.nseindia.com,nseindia.in,nsearchives.nseindia.in,"
+        "bseindia.com,api.bseindia.com,niftyindices.com",
         description="comma-separated hosts the web fetch tool refuses, subdomains included",
     )
 

@@ -28,7 +28,7 @@ import re
 import time
 from collections import deque
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import lru_cache
 from threading import Lock
@@ -48,6 +48,7 @@ __all__ = [
     "CrawlPolicy",
     "ForbiddenWatch",
     "HostMismatchError",
+    "HostRules",
     "MissingHostPolicyError",
     "PolicyError",
     "RateLimiter",
@@ -116,7 +117,7 @@ class RobotsDisallowedError(PolicyError):
 
 
 class HostMismatchError(PolicyError):
-    """The URL's host is not the host this source's policy (and robots record) describes."""
+    """The URL's host is not one this source's register row (and robots records) describes."""
 
 
 @lru_cache(maxsize=256)
@@ -182,6 +183,14 @@ class RobotsPolicy:
 
 
 @dataclass(frozen=True, slots=True)
+class HostRules:
+    """The robots record and effective spacing for one of a source's `extra_hosts`."""
+
+    robots: RobotsPolicy
+    min_interval_seconds: float
+
+
+@dataclass(frozen=True, slots=True)
 class CrawlPolicy:
     """Everything the fetcher is allowed to know about how to talk to one source.
 
@@ -206,21 +215,43 @@ class CrawlPolicy:
     max_attempts: int
     backoff_base_seconds: float
     robots: RobotsPolicy
+    #: The row's `extra_hosts`, each with its own robots record and spacing. Empty for every
+    #: source but the few the register lets fetch from a second host.
+    extra_hosts: Mapping[str, HostRules] = field(default_factory=lambda: MappingProxyType({}))
+
+    @property
+    def hosts(self) -> tuple[str, ...]:
+        """Every host this policy covers: the primary first, then the extra hosts."""
+        return (self.host, *self.extra_hosts)
 
     def check_url(self, url: str) -> None:
         """Refuse, before any socket exists, a URL this policy does not cover.
 
-        Two ways it can fail: the URL points at a different host than the register row describes
-        (so this policy's robots record and spacing would not apply to it), or the host's
-        robots.txt disallows the path.
+        Two ways it can fail: the URL points at a host the register row does not list (so no
+        robots record or spacing of this policy would apply to it), or that host's robots.txt
+        disallows the path. Each listed host is checked against its *own* robots record.
         """
         host = urlsplit(url).hostname
-        if host != self.host:
+        if host == self.host:
+            self.robots.check(url)
+            return
+        extra = None if host is None else self.extra_hosts.get(host)
+        if extra is None:
             raise HostMismatchError(
-                f"source {self.source_id} is registered for host {self.host}, but {url} targets "
-                f"{host!r}; a URL on another host needs that host's own register entry"
+                f"source {self.source_id} is registered for host(s) {', '.join(self.hosts)}, but "
+                f"{url} targets {host!r}; a URL on another host needs that host's own register "
+                "entry"
             )
-        self.robots.check(url)
+        extra.robots.check(url)
+
+    def interval_for(self, host: str) -> float:
+        """The minimum spacing for `host`: an extra host's own, else the primary's.
+
+        Any host that is not an extra host — the primary, or the warm-up page's host — keeps the
+        primary's spacing, exactly as before extra hosts existed.
+        """
+        extra = self.extra_hosts.get(host)
+        return self.min_interval_seconds if extra is None else extra.min_interval_seconds
 
 
 def robots_for(host: str, register: SourceRegister) -> RobotsPolicy:
@@ -274,6 +305,19 @@ def resolve_policy(
             "Source Register; C.1 records one per host and this one is missing"
         )
 
+    extra_hosts: dict[str, HostRules] = {}
+    for extra in source.extra_hosts:
+        extra_record = register.host_policy(extra)
+        if extra_record is None:  # the register refuses this at load; a hand-built one may not
+            raise MissingHostPolicyError(
+                f"source {source_id} lists extra host {extra}, which has no robots record in the "
+                "Source Register"
+            )
+        extra_hosts[extra] = HostRules(
+            robots=RobotsPolicy.from_record(extra_record),
+            min_interval_seconds=_spacing(extra_record, settings),
+        )
+
     return CrawlPolicy(
         source_id=source.id,
         host=source.host,
@@ -281,15 +325,21 @@ def resolve_policy(
         headers=_resolve_headers(source, settings),
         needs_session_cookie=source.needs_session_cookie,
         warm_url=_warm_url(source),
-        min_interval_seconds=max(
-            record.min_spacing_seconds,
-            settings.http_min_interval_seconds,
-            MIN_SPACING_FLOOR_SECONDS,
-        ),
+        min_interval_seconds=_spacing(record, settings),
         timeout_seconds=settings.http_timeout_seconds,
         max_attempts=settings.http_max_attempts,
         backoff_base_seconds=settings.http_backoff_base_seconds,
         robots=RobotsPolicy.from_record(record),
+        extra_hosts=MappingProxyType(extra_hosts),
+    )
+
+
+def _spacing(record: HostPolicy, settings: Settings) -> float:
+    """The slowest of §4.1's floor, the configured interval and the host's recorded minimum."""
+    return max(
+        record.min_spacing_seconds,
+        settings.http_min_interval_seconds,
+        MIN_SPACING_FLOOR_SECONDS,
     )
 
 

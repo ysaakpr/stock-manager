@@ -440,7 +440,8 @@ class Fetcher:
         policy = self.policy_for(source_id)
         policy.check_url(url)
         name = _filename_from_url(url) if filename is None else filename
-        self._guard(policy.host)
+        # The URL's own host: for a source with extra hosts, a stop on one is not a stop on another.
+        self._guard(urlsplit(url).hostname or policy.host)
 
         if policy.needs_session_cookie:
             self._warm_session(policy)
@@ -539,7 +540,7 @@ class Fetcher:
         """One attempt, with the same headers as every other attempt for this source."""
         host = urlsplit(url).hostname or policy.host
         self._guard(host)
-        self._limiter.acquire(host, policy.min_interval_seconds)
+        self._limiter.acquire(host, policy.interval_for(host))
         response = self._transport.request(
             method,
             url,

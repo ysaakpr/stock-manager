@@ -186,8 +186,10 @@ DEFAULT_CHUNK_MONTHS: Final = 3
 #: 9,287 — and an unbounded buffer would make that choice a memory failure rather than a slow run.
 MAX_BUFFERED_FILINGS: Final = 5_000
 
-#: The hosts a fetching run talks to: index feeds on the site, XBRL documents on the archive.
-LEASED_HOSTS: Final = ("www.nseindia.com", "nsearchives.nseindia.com")
+#: The hosts a fetching run talks to: index feeds on the site, XBRL documents on the archive —
+#: which since 2026-11-14 links new documents on NSE's `.in` archive domain and older ones on the
+#: `.com` one (`nse_xbrl_filing` `extra_hosts`). Each is leased on its own, like every NSE host.
+LEASED_HOSTS: Final = ("www.nseindia.com", "nsearchives.nseindia.com", "nsearchives.nseindia.in")
 
 #: A re-fetch of a document L0 already holds is stored beside the old capture under this suffix,
 #: `<stem>_at<YYYYMMDD>T<HHMMSS><ext>` in IST — the shape `indices.l0_tri_filename` and the VIX

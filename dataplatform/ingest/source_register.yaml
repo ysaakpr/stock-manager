@@ -68,6 +68,22 @@ hosts:
     disallow: []
     min_spacing_seconds: 2.5
 
+  - host: nsearchives.nseindia.in
+    robots_url: https://nsearchives.nseindia.in/robots.txt
+    checked_at: 2026-12-14T09:48:06+05:30
+    robots_http_status: 404
+    robots_served: false
+    permits: >-
+      No robots.txt on NSE's new archive host either (404, 3,425 B text/html error page, the same
+      page nsearchives.nseindia.com serves), so no directives exist and nothing is disallowed.
+      Probed once under the owner's go of 2026-12-12 (browser UA, Referer www.nseindia.com), with
+      one XBRL document fetched 2.5 s later: 200, application/xml, 70,636 B, parsed by
+      dataplatform.ingest.xbrl. Registered for the results XBRL feed ONLY (nse_xbrl_filing
+      extra_hosts); every other source still refuses this host. Crawled under the §4.1 policy:
+      browser UA, 2.5 s spacing, its own host lease, hard stop on a 403 spike.
+    disallow: []
+    min_spacing_seconds: 2.5
+
   - host: www.bseindia.com
     robots_url: https://www.bseindia.com/robots.txt
     checked_at: 2026-08-08T18:08:10+05:30
@@ -1828,6 +1844,12 @@ sources:
     plan_row: "Fundamentals (point-in-time)"
     description: The XBRL document for a single results filing, linked from the index above.
     host: nsearchives.nseindia.com
+    # Since 2026-11-14 (first: IF214214) every integrated-index capture links its XBRL on NSE's
+    # .in archive domain; older entries keep their .com links. Owner go 2026-12-12 for this feed
+    # only. Sample https://nsearchives.nseindia.in/corporate/xbrl/
+    # INTEGRATED_FILING_INDAS_1765168_13122026084133_WEB.xml (IF218726), fetched 2026-12-14
+    # 09:48 IST: 200, application/xml, 70,636 B, sha256 937a3d68b5358dc5…, parsed (13 facts).
+    extra_hosts: [nsearchives.nseindia.in]
     method: GET
     url_template: "https://nsearchives.nseindia.com/corporate/xbrl/{filename}.xml"
     verified_url: "https://nsearchives.nseindia.com/corporate/xbrl/INDAS_121277_1705282_30072026051753.xml"
