@@ -33,13 +33,13 @@ version: 1
 
 coverage:
   start: 2006-01-01
-  end: 2026-12-31
+  end: 2027-12-31
 
 provenance:
-  curated_by: "C.2 + W0-6"
-  curated_on: "2026-09-08"
+  curated_by: "C.2 + W0-6 + OPS-CAL"
+  curated_on: "2026-12-24"
   method: |
-    Two curation passes, and each year's `source:` says which one established it.
+    Two curation passes and a yearly append; each year's `source:` says which established it.
 
     2016-2026 (C.2, 2026-08-08). 2026 is the exchange's own list, taken from the NSE holiday
     master (https://www.nseindia.com/api/holiday-master?type=trading, CM segment) on 2026-08-08;
@@ -83,6 +83,15 @@ provenance:
     published record, which marks them "Laxmi Puja *" with the Muhurat footnote; the three that
     fell on a weekend (2006-10-21, 2009-10-17, 2013-11-03) show up directly as weekend sessions
     in the index feed as well, and every one of the ten was confirmed to serve a bhavcopy.
+
+    2027 (OPS-CAL, 2026-12-24). NSE's own Capital Market circular no. 173/2026, download
+    NSE/CMTR/78111, dated 2026-12-22, "Trading holidays for the calendar year 2027":
+      url           https://nsearchives.nseindia.in/content/circulars/CMTR78111.pdf
+      retrieved_at  2026-12-24T09:47:08+05:30 (one request, HTTP 200, 163,767 B)
+      sha256        67179449b20e0a7d1666b654b527a152fee7afe3fbf1acc21871be9722b9f73a
+    All 10 weekday and all 9 weekend dates agree with two independent published copies (INDmoney
+    2026-12-22, Choice India 2026-12-23). It is a list made in advance: a closure declared later
+    (an election, as on 2026-01-15) needs its own entry when NSE's circular for it appears.
   bhavcopy_probes: 91   # 21 by C.2 + 70 by W0-6; nsearchives, >=2.7s spacing, no bulk fetch
   known_limitation: |
     For source `derived_verified` and `derived_bhavcopy_verified` years the weekday closures are
@@ -91,7 +100,8 @@ provenance:
     holiday. This costs nothing: both are already non-sessions, and Muhurat weekend dates — the
     only weekend entries that carry data — are listed explicitly. `source: nse_holiday_master`
     years are complete. For `nse_published_list` years the exchange's own weekend list *was* read
-    and is deliberately not transcribed, so that every year in this file is shaped the same way.
+    and is deliberately not transcribed, so that every year in this file is shaped the same way;
+    2027 is the exception, listed weekends included like 2026.
     The full cross-check against real bhavcopy availability for all ~2,700 weekdays is M1's
     backfill job: `TradingCalendar.reconcile` is the function it calls.
 
@@ -563,6 +573,34 @@ years:
       - { date: 2026-11-10, name: "Diwali-Balipratipada" }
       - { date: 2026-11-24, name: "Prakash Gurpurb Sri Guru Nanak Dev" }
       - { date: 2026-12-25, name: "Christmas" }
+
+  # 2027 — NSE CM circular no. 173/2026, download NSE/CMTR/78111, dated 2026-12-22, "Trading holidays
+  #   for the calendar year 2027" (nsearchives.nseindia.in/content/circulars/CMTR78111.pdf; sha256 in
+  #   `provenance`). Both of its tables are transcribed, weekday and Saturday/Sunday, in date order.
+  #   Its footnote: "Muhurat Trading will be conducted on Friday, October 29,2027. Timings of Muhurat
+  #   Trading shall be notified subsequently." This file carries no session times, so none is owed.
+  - year: 2027
+    source: nse_published_list
+    holidays:
+      - { date: 2027-01-26, name: "Republic Day" }
+      - { date: 2027-03-06, name: "Mahashivratri" }
+      - { date: 2027-03-10, name: "Id-Ul-Fitr (Ramadan Eid)" }
+      - { date: 2027-03-22, name: "Holi" }
+      - { date: 2027-03-26, name: "Good Friday" }
+      - { date: 2027-04-14, name: "Dr. Baba Saheb Ambedkar Jayanti" }
+      - { date: 2027-04-15, name: "Shri Ram Navami" }
+      - { date: 2027-04-19, name: "Shri Mahavir Jayanti" }
+      - { date: 2027-05-01, name: "Maharashtra Day" }
+      - { date: 2027-05-17, name: "Bakri Id" }
+      - { date: 2027-06-16, name: "Muharram" }
+      - { date: 2027-08-15, name: "Independence Day" }
+      - { date: 2027-09-04, name: "Ganesh Chaturthi" }
+      - { date: 2027-10-02, name: "Mahatma Gandhi Jayanti" }
+      - { date: 2027-10-09, name: "Dussehra" }
+      - { date: 2027-10-29, name: "Diwali Laxmi Pujan", special_session: MUHURAT }
+      - { date: 2027-10-30, name: "Diwali-Balipratipada" }
+      - { date: 2027-11-14, name: "Prakash Gurpurb Sri Guru Nanak Dev" }
+      - { date: 2027-12-25, name: "Christmas" }
 
 # Sessions the exchange held on a Saturday or Sunday that is not a declared holiday. Classified
 # SPECIAL: not a weekday session, but a date that owes a file. `evidence` is what was *observed*

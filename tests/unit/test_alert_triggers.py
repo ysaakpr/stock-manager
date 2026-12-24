@@ -187,17 +187,17 @@ def test_no_open_errors_means_no_quality_condition() -> None:
 @pytest.mark.parametrize(
     ("today", "fires"),
     [
-        (date(2026, 10, 6), False),  # 86 days out — the day this task was written
-        (date(2026, 10, 31), False),  # 61 days out — one day before the window
-        (date(2026, 11, 1), True),  # exactly 60 days out — the first day inside it
-        (date(2026, 12, 31), True),  # the last covered day
-        (date(2027, 1, 4), True),  # past the end: the condition stays open
+        (date(2027, 10, 6), False),  # 86 days out
+        (date(2027, 10, 31), False),  # 61 days out — one day before the window
+        (date(2027, 11, 1), True),  # exactly 60 days out — the first day inside it
+        (date(2027, 12, 31), True),  # the last covered day
+        (date(2028, 1, 4), True),  # past the end: the condition stays open
     ],
 )
 def test_calendar_expiry_fires_inside_the_lead_window_only(today: date, fires: bool) -> None:
     clock = FrozenClock(today)
     coverage_end = trading_calendar().coverage_end
-    assert coverage_end == date(2026, 12, 31), "the checked-in calendar moved; update this test"
+    assert coverage_end == date(2027, 12, 31), "the checked-in calendar moved; update this test"
     conditions = calendar_expiry_conditions(coverage_end, today=clock.today(), lead_days=60)
     assert bool(conditions) is fires
     if fires:
