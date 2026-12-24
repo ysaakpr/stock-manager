@@ -327,7 +327,7 @@ def test_muhurat_days_are_holidays_but_still_expect_data(calendar: TradingCalend
         for holiday in calendar.holidays(calendar.coverage_start, calendar.coverage_end)
         if holiday.special_session is SpecialSession.MUHURAT
     ]
-    assert len(muhurat) == 21, [h.date for h in muhurat]
+    assert len(muhurat) == 22, [h.date for h in muhurat]
 
     for holiday in muhurat:
         assert "Diwali" in holiday.name
@@ -379,8 +379,8 @@ def test_the_calendar_agrees_with_what_the_archive_served(calendar: TradingCalen
 @pytest.mark.parametrize(
     ("start", "end"),
     [
-        (date(2027, 1, 1), date(2027, 12, 31)),  # wholly past coverage
-        (date(2026, 12, 1), date(2027, 1, 15)),  # straddling the end
+        (date(2028, 1, 1), date(2028, 12, 31)),  # wholly past coverage
+        (date(2027, 12, 1), date(2028, 1, 15)),  # straddling the end
         (date(2005, 12, 1), date(2006, 1, 31)),  # straddling the start
         (date(2000, 1, 1), date(2000, 12, 31)),  # wholly before coverage
     ],
@@ -393,15 +393,15 @@ def test_a_range_outside_coverage_raises(calendar: TradingCalendar, start: date,
 def test_an_uncovered_year_never_silently_reports_no_holidays(
     calendar: TradingCalendar,
 ) -> None:
-    """The failure this criterion exists to prevent: 2027 resolving to 261 phantom sessions."""
-    with pytest.raises(CalendarCoverageError, match="2027"):
-        calendar.expected_sessions(date(2027, 1, 1), date(2027, 12, 31))
+    """The failure this criterion exists to prevent: 2028 resolving to 260 phantom sessions."""
+    with pytest.raises(CalendarCoverageError, match="2028"):
+        calendar.expected_sessions(date(2028, 1, 1), date(2028, 12, 31))
     with pytest.raises(CalendarCoverageError):
-        calendar.classify(date(2027, 3, 15))
+        calendar.classify(date(2028, 3, 15))
     with pytest.raises(CalendarCoverageError):
-        calendar.is_session(date(2027, 3, 15))
+        calendar.is_session(date(2028, 3, 15))
     with pytest.raises(CalendarCoverageError):
-        calendar.source_for(2027)
+        calendar.source_for(2028)
 
 
 def test_the_coverage_boundaries_themselves_are_answerable(calendar: TradingCalendar) -> None:
@@ -414,10 +414,13 @@ def test_the_coverage_boundaries_themselves_are_answerable(calendar: TradingCale
 
 
 def test_coverage_spans_twenty_years_plus_the_current_one(calendar: TradingCalendar) -> None:
-    """C.2's scope was 10 years + the current one; W0-6 pushed the start back to 2006."""
+    """C.2's scope was 10 years + the current one; W0-6 pushed the start back to 2006.
+
+    The end moves by one year each December, with that year's NSE circular (2027: NSE/CMTR/78111).
+    """
     assert calendar.coverage_start == date(2006, 1, 1)
-    assert calendar.coverage_end == date(2026, 12, 31)
-    for year in range(2006, 2027):
+    assert calendar.coverage_end == date(2027, 12, 31)
+    for year in range(2006, 2028):
         assert calendar.source_for(year)
 
 
@@ -476,13 +479,58 @@ def test_reconcile_counts_muhurat_as_expected(calendar: TradingCalendar) -> None
 
 def test_every_covered_year_has_holidays(calendar: TradingCalendar, raw: dict[str, Any]) -> None:
     years = {entry["year"] for entry in raw["years"]}
-    assert years == set(range(2006, 2027))
+    assert years == set(range(2006, 2028))
     for entry in raw["years"]:
         assert entry["holidays"], entry["year"]
 
 
 def test_the_current_year_comes_from_the_exchange_itself(calendar: TradingCalendar) -> None:
     assert calendar.source_for(2026) == "nse_holiday_master"
+    assert calendar.source_for(2027) == "nse_published_list"
+
+
+# ── 2027: NSE circular NSE/CMTR/78111 of 2026-12-22 ──────────────────────────────────────────
+
+#: The circular's weekday table, transcribed separately from the YAML so a slip in either shows.
+CIRCULAR_2027_WEEKDAYS = (
+    date(2027, 1, 26),
+    date(2027, 3, 10),
+    date(2027, 3, 22),
+    date(2027, 3, 26),
+    date(2027, 4, 14),
+    date(2027, 4, 15),
+    date(2027, 4, 19),
+    date(2027, 5, 17),
+    date(2027, 6, 16),
+    date(2027, 10, 29),
+)
+
+
+def test_2027_closes_on_the_circulars_weekdays_and_on_no_other(calendar: TradingCalendar) -> None:
+    """Both directions: a holiday taken for a session, and a session taken for a holiday."""
+    start, end = date(2027, 1, 1), date(2027, 12, 31)
+    sessions = set(calendar.expected_sessions(start, end))
+    closed = [d for d in _every_day(start, end) if d.weekday() < 5 and d not in sessions]
+    assert closed == list(CIRCULAR_2027_WEEKDAYS)
+    assert len(sessions) == 251
+
+
+@pytest.mark.parametrize(
+    ("day", "kind"),
+    [
+        (date(2027, 1, 1), DayKind.SESSION),  # New Year's Day is not an NSE holiday
+        (date(2027, 1, 26), DayKind.HOLIDAY),  # Republic Day
+        (date(2027, 4, 15), DayKind.HOLIDAY),  # Shri Ram Navami, the day after Ambedkar Jayanti
+        (date(2027, 4, 16), DayKind.SESSION),  # the Friday after it
+        (date(2027, 10, 29), DayKind.MUHURAT),  # Diwali Laxmi Pujan: closed, but owes a file
+        (date(2027, 11, 1), DayKind.SESSION),  # Balipratipada is Saturday the 30th, not Monday
+        (date(2027, 12, 25), DayKind.WEEKEND),  # Christmas on a Saturday
+    ],
+)
+def test_2027_dates_are_what_the_circular_says(
+    calendar: TradingCalendar, day: date, kind: DayKind
+) -> None:
+    assert calendar.classify(day) is kind
 
 
 def test_provenance_records_how_the_dates_were_established(calendar: TradingCalendar) -> None:

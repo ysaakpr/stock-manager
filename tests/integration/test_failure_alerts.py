@@ -12,6 +12,7 @@ connection is rolled back. Needs the docker postgres (`make up`); skips loudly w
 
 from __future__ import annotations
 
+import dataclasses
 import os
 from collections.abc import Iterator
 from datetime import date, datetime, timedelta
@@ -33,6 +34,7 @@ from dataplatform.alerts import BaseAlerter, Severity
 from dataplatform.clock import IST, FrozenClock
 from dataplatform.config import AlertProvider, Settings
 from dataplatform.ingest.calendar import CalendarDataError, TradingCalendar
+from dataplatform.ingest.calendar import load as load_calendar
 from dataplatform.scheduler.registry import JobContext, default_registry
 from dataplatform.store.db import Connection, connect, connection, with_dbname
 from dataplatform.store.migrate import migrate
@@ -41,7 +43,8 @@ pytestmark = pytest.mark.integration
 
 SCRATCH_DB = f"trading_m13_2_failure_alerts_{os.getpid()}"
 
-#: Inside the calendar's 60-day lead window (coverage ends 2026-12-31): 46 days out.
+#: Inside the calendar's 60-day lead window (`CALENDAR_END`): 45 days out.
+CALENDAR_END = date(2026, 12, 31)
 BROKEN_NOW = datetime(2026, 11, 16, 9, 0, tzinfo=IST)
 #: Outside it: 86 days out, the day this task was written.
 HEALTHY_NOW = datetime(2026, 10, 6, 9, 0, tzinfo=IST)
@@ -71,6 +74,20 @@ class RecordingAlerter(BaseAlerter):
 
 def _settings_for(dbname: str) -> Settings:
     return Settings(database_url=with_dbname(Settings().database_url, dbname))
+
+
+@pytest.fixture(autouse=True)
+def _calendar_ending_2026(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The expiry trigger reads a calendar that ends at `CALENDAR_END`.
+
+    The checked-in file's end moves every December; these tests are about the ledger, and must not
+    change meaning when it does. `test_alert_triggers.py` checks the real file's end.
+    """
+
+    def ending() -> TradingCalendar:
+        return dataclasses.replace(load_calendar(), coverage_end=CALENDAR_END)
+
+    monkeypatch.setattr(alert_triggers, "load_calendar", ending)
 
 
 @pytest.fixture(scope="session")
