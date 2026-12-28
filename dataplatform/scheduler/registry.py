@@ -51,6 +51,7 @@ __all__ = [
     "JOB_NAME",
     "L0_BACKUP",
     "L0_S3_SYNC",
+    "L2_EXTEND",
     "M17_DRY_RUN",
     "M17_FUND_MANAGERS",
     "MACRO_RELEASE_CAPTURE",
@@ -83,6 +84,7 @@ __all__ = [
     "index_close_evening",
     "l0_backup",
     "l0_s3_sync",
+    "l2_extend",
     "lag_budgets",
     "m17_fund_managers",
     "macro_release_capture",
@@ -886,6 +888,41 @@ PR_BUNDLE_L1 = Job(
 )
 
 
+def l2_extend(context: JobContext) -> None:
+    """The nightly L2 catch-up (OPS-L2, owner go 2026-12-28): adjusted prices as current as L1.
+
+    What it does: rebuilds, from its own first date, every L2 `prices_adjusted` partition whose L1
+    has newer bars, with the builder the weekly drain uses, and nothing else. Without it only a
+    name with a new corporate action was ever extended, and M17's outcome scoring, which reads the
+    L2 close itself, deferred its decisions. See `store.l2_fill.run_l2_extend_job`.
+    What it assumes: the injected clock and settings are the run's (B10). A session whose EOD run
+    was late is simply not in L1 yet: the later fire, or the next evening's, takes it.
+    What it never does: fetch, move a partition's first date, or hold up another job: the paper
+    session and the M17 desk run on their own fires whether this one succeeded, failed or never
+    ran, and read L1 for the sessions L2 lacks. The import is deferred like the others'.
+    """
+    from dataplatform.store.l2_fill import run_l2_extend_job
+
+    run_l2_extend_job(context)
+
+
+#: 18:50 and 20:25 IST on weekdays. The first follows the EOD pipeline (18:30, seconds on a normal
+#: night) and is over before the share-basis guard (19:40), the other evening job that writes L2,
+#: so the guard scans tonight's bars tonight. The second is the retry, for a late EOD run or a
+#: failed first fire: a pass over partitions already current writes nothing. It follows the guard's
+#: 30-minute budget and is over before the paper session (21:45). The job stops itself at
+#: `l2_fill.EXTEND_TIME_LIMIT` (35 minutes); with the five-minute grace that is 19:30 and 21:05.
+L2_EXTEND = Job(
+    name="l2_extend",
+    cron="50 18 * * mon-fri; 25 20 * * mon-fri",
+    fn=l2_extend,
+    timeout=timedelta(minutes=40),
+    description="Nightly L2 catch-up: every adjusted-price partition up to L1's newest session",
+    misfire_grace=timedelta(minutes=5),
+    registered_at=datetime(2026, 12, 28, 17, 30, tzinfo=IST),
+)
+
+
 def share_basis_guard(context: JobContext) -> None:
     """The share-basis guard (M2.3, owner ruling 2026-11-01): no unadjusted basis step decides.
 
@@ -1545,6 +1582,7 @@ def default_registry() -> JobRegistry:
             CA_REFRESH,
             BSE_CA_SWEEP,
             PR_BUNDLE_L1,
+            L2_EXTEND,
             SHARE_BASIS_GUARD,
             THIN_TRADING_LABEL,
             FBIL_REFERENCE_RATES,

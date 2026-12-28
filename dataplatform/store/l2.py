@@ -70,7 +70,7 @@ from dataplatform.corpactions.implied import ImpliedSplit, SessionBar, detect_im
 from dataplatform.corpactions.manual_actions import default_manual_actions
 from dataplatform.corpactions.reconcile import load_reconciled_actions
 from dataplatform.corpactions.share_basis_state import BC_SOURCE, REISSUE_SOURCE, current_state
-from dataplatform.ingest.models import ISIN_PATTERN
+from dataplatform.ingest.models import ISIN_PATTERN, IngestError
 from dataplatform.logging import get_logger
 from dataplatform.store.db import Connection
 from dataplatform.store.paths import (
@@ -96,6 +96,7 @@ __all__ = [
     "ComposedEvents",
     "L2FillReport",
     "L2RebuildReport",
+    "L2TailReport",
     "L2TruncatedReport",
     "L2WriteReport",
     "QuarantineLineageError",
@@ -122,6 +123,7 @@ __all__ = [
     "rebuild_all",
     "rebuild_invalidated",
     "rebuild_isins",
+    "rebuild_stale_tails",
     "rebuild_truncated",
     "register_adjusted_view",
     "register_raw_view",
@@ -271,6 +273,36 @@ class L2TruncatedReport:
     @property
     def rows_written(self) -> int:
         return sum(r.rows_written for r in self.written)
+
+
+@dataclass(frozen=True, slots=True)
+class L2TailReport:
+    """What one `rebuild_stale_tails` pass found and rebuilt.
+
+    `stale` maps each ISIN whose L1 holds bars newer than its partition to `(L2 last date, L1 last
+    date)`. Every one of them is in exactly one of `written` (rebuilt), `failed` (ISIN to the
+    reason; its partition is untouched) or `not_reached` (the time limit came first).
+    `without_partition` counts the live ISINs L1 prices that have no partition at all: never built
+    here (that is `materialize_missing`), only counted so the hole is visible.
+    """
+
+    partitions: int
+    skipped_retired: int
+    without_partition: int
+    l1_last: date | None
+    stale: Mapping[str, tuple[date, date]]
+    written: tuple[L2WriteReport, ...]
+    failed: Mapping[str, str]
+    not_reached: tuple[str, ...]
+
+    @property
+    def rows_written(self) -> int:
+        return sum(r.rows_written for r in self.written)
+
+    @property
+    def complete(self) -> bool:
+        """Whether every stale partition was brought up to L1."""
+        return not self.failed and not self.not_reached
 
 
 @dataclass(frozen=True, slots=True)
@@ -1538,6 +1570,182 @@ def rebuild_truncated(
         rows=report.rows_written,
         dry_run=dry_run,
         state="PLANNED" if dry_run else "PUBLISHED",
+    )
+    return report
+
+
+def rebuild_stale_tails(
+    conn: Connection,
+    *,
+    con: duckdb.DuckDBPyConnection | None = None,
+    data_root: Path | None = None,
+    history_for: Mapping[str, Sequence[str]] | None = None,
+    survivor_of: Callable[[str], str] | None = None,
+    out_of_time: Callable[[], bool] = lambda: False,
+    batch_size: int = 500,
+) -> L2TailReport:
+    """Bring every L2 partition whose L1 has newer bars up to the newest L1 session.
+
+    Why this exists: L1 grows forwards every evening and no other door follows it. The queue
+    rebuilds what a corporate action flagged, the fill what is absent, `--extend` what starts late;
+    so a name with no corporate action stopped at its last build, and a reader that needs the L2
+    close itself (M17's outcome scoring) found none (measured 2026-12-23: 1,787 of 3,551 partitions
+    ended 2026-10-30).
+
+    What it does: one columnar pass each over L1 (last EQ date per ISIN and venue) and L2 (first
+    and last date per partition and venue). A partition is stale when, on any venue, a bar of its
+    lineage chain is newer than its own last one. Each stale ISIN is rebuilt whole through
+    `materialize_isin` from its own first date (`history_floor`), so the first date never moves and
+    an action that went ex in the gap adjusts the older bars exactly as the drain would.
+    Idempotent: a second pass over the same L1 writes nothing. A partition whose ISIN a lineage
+    edge retired is skipped and counted.
+
+    One ISIN's bad data does not stop the rest: an error in its data (`FactorError`, `ValueError`,
+    `ArithmeticError`) is logged, kept in `failed`, and the pass goes on; the caller decides what a
+    failure means. A partition with no rows, or one whose first session L1 no longer holds, is
+    refused the same way rather than rebuilt with another start. Anything else (Postgres, the disk)
+    propagates.
+    `out_of_time` is asked before each ISIN; once true, the rest are returned as `not_reached`.
+
+    What it never does: create a partition, rewrite one that is up to date, extend one backwards,
+    resolve an `l2_invalidation` row, or write L0, L1 or Postgres.
+    """
+    owns = con is None
+    con = open_connection() if con is None else con
+    stale: dict[str, tuple[date, date]] = {}
+    failed: dict[str, str] = {}
+    reports: list[L2WriteReport] = []
+    not_reached: list[str] = []
+    floors: dict[str, date] = {}
+    retired = 0
+    without = 0
+    newest: date | None = None
+
+    def refuse(isin: str, reason: str) -> None:
+        failed[isin] = reason
+        _LOG.error(
+            "l2.tail_rebuild_failed",
+            dataset=PRICES_ADJUSTED_DATASET,
+            isin=isin,
+            reason=reason,
+            state="FAILED",
+        )
+
+    try:
+        l2_files = _l2_partition_files(data_root=data_root)
+        l1_files = _l1_partition_files(data_root=data_root)
+        if l2_files and l1_files:
+            l1_last: dict[str, dict[str, date]] = {}
+            for isin, exchange, last in con.execute(
+                "SELECT isin, exchange, max(trade_date) FROM read_parquet($files) "
+                "WHERE series = 'EQ' GROUP BY isin, exchange",
+                {"files": [str(f) for f in l1_files]},
+            ).fetchall():
+                l1_last.setdefault(str(isin), {})[str(exchange)] = last
+                newest = last if newest is None else max(newest, last)
+            l2_span: dict[str, dict[str, tuple[date, date]]] = {}
+            for isin, exchange, first, last in con.execute(
+                "SELECT isin, exchange, min(trade_date), max(trade_date) "
+                "FROM read_parquet($files) GROUP BY isin, exchange",
+                {"files": [str(f) for f in l2_files]},
+            ).fetchall():
+                l2_span.setdefault(str(isin), {})[str(exchange)] = (first, last)
+
+            def live(isin: str) -> bool:
+                return survivor_of is None or survivor_of(isin) == isin
+
+            on_disk = sorted(_isin_of_partition(path) for path in l2_files)
+            without = sum(1 for i in l1_last if live(i) and i not in set(on_disk))
+            for isin in on_disk:
+                if not live(isin):
+                    retired += 1
+                    continue
+                spans = l2_span.get(isin)
+                if spans is None:
+                    refuse(isin, "the partition holds no rows, so it has no first date to keep")
+                    continue
+                floor = min(first for first, _ in spans.values())
+                ends: dict[str, date] = {}
+                for source in (isin,) if history_for is None else history_for.get(isin, (isin,)):
+                    for exchange, last in l1_last.get(source, {}).items():
+                        ends[exchange] = max(ends.get(exchange, last), last)
+                # A venue whose bars all predate the floor is not owed: a rebuild drops them too.
+                if any(
+                    last > spans[exchange][1] if exchange in spans else last >= floor
+                    for exchange, last in ends.items()
+                ):
+                    stale[isin] = (max(last for _, last in spans.values()), max(ends.values()))
+                    floors[isin] = floor
+        queue = list(stale)
+        for start in range(0, len(queue), batch_size):
+            batch = queue[start : start + batch_size]
+            if out_of_time():
+                not_reached.extend(batch)
+                continue
+            chains = {
+                isin: (isin,) if history_for is None else tuple(history_for.get(isin, (isin,)))
+                for isin in batch
+            }
+            preload_raw_bars(con, {i for c in chains.values() for i in c}, data_root=data_root)
+            for isin in batch:
+                if out_of_time():
+                    not_reached.append(isin)
+                    continue
+                floor = floors[isin]
+                row = con.execute(
+                    f"SELECT min(trade_date) FROM {_PRELOAD_BARS_TABLE} "
+                    "WHERE list_contains($chain, isin) AND trade_date >= $floor",
+                    {"chain": list(chains[isin]), "floor": floor},
+                ).fetchone()
+                first = None if row is None else row[0]
+                if first != floor:
+                    refuse(
+                        isin,
+                        f"the partition starts {floor.isoformat()} but L1's first bar from there "
+                        f"is {first}; a rebuild would move its first date",
+                    )
+                    continue
+                try:
+                    reports.append(
+                        materialize_isin(
+                            isin,
+                            chain=load_factor_chain(conn, isin),
+                            actions=load_reconciled_actions(conn, isin=isin),
+                            con=con,
+                            data_root=data_root,
+                            history_isins=chains[isin],
+                            history_floor=floor,
+                        )
+                    )
+                except (IngestError, ValueError, ArithmeticError) as exc:
+                    refuse(isin, f"{type(exc).__name__}: {exc}")
+    finally:
+        if owns:
+            con.close()
+    report = L2TailReport(
+        partitions=len(l2_files),
+        skipped_retired=retired,
+        without_partition=without,
+        l1_last=newest,
+        stale=stale,
+        written=tuple(reports),
+        failed=failed,
+        not_reached=tuple(not_reached),
+    )
+    _LOG.info(
+        "l2.stale_tails_rebuilt",
+        dataset=PRICES_ADJUSTED_DATASET,
+        partitions=report.partitions,
+        l1_last=None if newest is None else newest.isoformat(),
+        stale=len(report.stale),
+        written=len(report.written),
+        rows=report.rows_written,
+        implied_splits=sum(len(r.implied_splits) for r in report.written),
+        failed=len(report.failed),
+        not_reached=len(report.not_reached),
+        skipped_retired=report.skipped_retired,
+        without_partition=report.without_partition,
+        state="PUBLISHED" if report.complete else "PARTIAL",
     )
     return report
 

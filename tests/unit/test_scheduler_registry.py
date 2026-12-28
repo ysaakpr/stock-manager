@@ -126,6 +126,7 @@ def test_the_default_registry_holds_exactly_the_jobs_production_runs() -> None:
         "ca_refresh",
         "bse_ca_sweep",
         "pr_bundle_l1",
+        "l2_extend",
         "share_basis_guard",
         "thin_trading_label",
         "fbil_reference_rates",

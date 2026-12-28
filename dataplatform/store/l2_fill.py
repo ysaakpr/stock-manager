@@ -28,6 +28,10 @@ those ISINs, each over its lineage chain, and nothing else.
 Offline: reads L1 and Postgres, fetches nothing. `lineage_rebuild` runs the same fill as its last
 stage; this entry point is for a lake where only the fill is wanted.
 
+The nightly half has no flag here: the scheduler's `l2_extend` job runs `run_l2_extend_job`, which
+brings every partition whose L1 has newer bars up to the newest session (`l2.rebuild_stale_tails`).
+By hand it is `python -m dataplatform.scheduler run-once l2_extend`, under the job's own lock.
+
     uv run python -m dataplatform.store.l2_fill
     uv run python -m dataplatform.store.l2_fill --extend --dry-run
     uv run python -m dataplatform.store.l2_fill --extend
@@ -40,11 +44,13 @@ stage; this entry point is for a lake where only the fill is wanted.
 from __future__ import annotations
 
 import argparse
+import time
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
+from typing import TYPE_CHECKING, Final
 
 from dataplatform.clock import Clock, SystemClock
 from dataplatform.config import get_settings
@@ -54,6 +60,7 @@ from dataplatform.store.db import Connection, connect
 from dataplatform.store.l2 import (
     L2FillReport,
     L2RebuildReport,
+    L2TailReport,
     L2TruncatedReport,
     L2WriteReport,
     materialize_missing,
@@ -62,19 +69,27 @@ from dataplatform.store.l2 import (
     rebuild_all,
     rebuild_invalidated,
     rebuild_isins,
+    rebuild_stale_tails,
     rebuild_truncated,
 )
 
+if TYPE_CHECKING:
+    from dataplatform.scheduler.registry import JobContext
+
 __all__ = [
+    "EXTEND_TIME_LIMIT",
     "ExtensionCoverage",
+    "L2ExtendError",
     "drain_invalidated",
     "drain_invalidated_with",
     "extend",
+    "extend_tails_with",
     "extension_coverage",
     "fill",
     "prune",
     "rebuild_everything",
     "rebuild_named",
+    "run_l2_extend_job",
 ]
 
 _LOG = get_logger(__name__)
@@ -195,6 +210,66 @@ def rebuild_named(isins: Sequence[str]) -> tuple[L2WriteReport, ...]:
             )
         finally:
             con.close()
+
+
+#: How long one `l2_extend` run may keep starting partitions. The scheduler's budget is reported,
+#: not enforced (`scheduler.runner`), so the job holds this one itself: with the job's misfire grace
+#: it ends the 18:50 fire before the share-basis guard (19:40) reads and writes L2, and the 20:25
+#: one before the paper session (21:45). A partition in progress is finished, a second or less.
+EXTEND_TIME_LIMIT: Final = timedelta(minutes=35)
+
+#: How many failed ISINs an `L2ExtendError` spells out; the log carries every one.
+_NAMED_FAILURES: Final = 10
+
+
+class L2ExtendError(RuntimeError):
+    """The nightly catch-up left stale partitions behind; what it did write stands."""
+
+
+def extend_tails_with(
+    conn: Connection, *, data_root: Path | None, time_limit: timedelta = EXTEND_TIME_LIMIT
+) -> L2TailReport:
+    """Bring every stale partition up to L1's newest session, over the D2 lineage; commit nothing.
+
+    What it does: `rebuild_stale_tails` with the lineage history and survivor map every other
+    writing mode here uses, stopping before a new partition once `time_limit` has passed.
+    What it never does: fetch, or write anything but L2 `prices_adjusted`.
+    """
+    # An interval, not a date (dataplatform/clock.py), so the monotonic clock and not a `Clock`.
+    deadline = time.monotonic() + time_limit.total_seconds()
+    history, resolver = _history(conn)
+    con = open_connection()
+    try:
+        return rebuild_stale_tails(
+            conn,
+            con=con,
+            data_root=data_root,
+            history_for=history,
+            survivor_of=resolver.survivor_of,
+            out_of_time=lambda: time.monotonic() >= deadline,
+        )
+    finally:
+        con.close()
+
+
+def run_l2_extend_job(context: JobContext) -> None:
+    """The scheduled job body: one `extend_tails_with` against the run's lake and store.
+
+    Raises `L2ExtendError` when any stale partition was left behind, after every one that could be
+    rebuilt has been, so the run is FAILED on `/status/jobs` and `failure_alerts` pages it. The next
+    fire picks up whatever is still stale.
+    """
+    with connect(context.settings) as conn:
+        report = extend_tails_with(conn, data_root=context.settings.data_root)
+    if report.complete:
+        return
+    failed = sorted(report.failed.items())
+    named = "; ".join(f"{isin}: {reason}" for isin, reason in failed[:_NAMED_FAILURES])
+    raise L2ExtendError(
+        f"L2 prices_adjusted is not current: of {len(report.stale)} stale partitions "
+        f"{len(report.written)} were extended, {len(report.not_reached)} not reached inside "
+        f"{EXTEND_TIME_LIMIT}, {len(failed)} failed" + (f" ({named})" if named else "")
+    )
 
 
 @dataclass(frozen=True, slots=True)

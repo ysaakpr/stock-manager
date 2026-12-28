@@ -1,11 +1,12 @@
 """D4 · M17.11 — the L2 overlay: what L2 will hold for the sessions it has not been rebuilt over.
 
-L2 ``prices_adjusted`` is extended by the weekly ``ca_refresh`` drain and by a manual ``l2_fill``,
-so it lags L1 by up to a week (measured 2026-10-09: 1,715 traded names end 2026-10-01, L1 at
-10-09). A reader that lays L2 over the raw L1 close, as the Commons do, shows a raw close for every
-session L2 lacks, and a split that went ex inside that lag shows as a -50 % "return". This module
-computes, for one ISIN and one window of sessions, the bars a rebuild would write, without writing
-anything:
+L2 ``prices_adjusted`` is brought up to L1 every weekday evening by the ``l2_extend`` job, so it
+lags only when that job failed or was late, or for a name with no partition. Before it, nothing
+extended a name without a corporate action, and the lag had no bound (measured 2026-12-23: 1,787 of
+3,551 partitions ended 2026-10-30, L1 at 12-23). A reader that lays L2 over the raw L1 close, as
+the Commons do, shows a raw close for every session L2 lacks, and a split that went ex inside that
+lag shows as a -50 % "return". This module computes, for one ISIN and one window of sessions, the
+bars a rebuild would write, without writing anything:
 
 * **The events.** Every reconciled corporate action with ``ex_after < ex_date <= as_of`` and
   ``knowable_date <= as_of`` (PIT: an action not yet knowable never adjusts a price), plus the

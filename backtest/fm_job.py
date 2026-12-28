@@ -1087,7 +1087,7 @@ def _resolve_outcomes(desk: _Desk, world: M17World, session: date, clock: Clock)
                 suspended=world.suspended(),
             )
         except OutcomeError as exc:
-            # A due close not in yet (an L2 refresh behind the session): asked again tomorrow;
+            # A due close not in yet (`l2_extend` failed or was late): asked again tomorrow;
             # the resolution session is fixed by the calendar, so a late answer is the same one.
             deferred.append(decision.key)
             still.append(decision)
