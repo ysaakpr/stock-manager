@@ -36,7 +36,8 @@
 # and `gpt-6-1-terra` are the same: routed and priced for the M17 decision shadow evaluations
 # (2026-11-27, 2026-11-30), not adopted (HUMAN_DECISIONS D47, 2026-12-01: Opus 5.5 stays the
 # only decider), named by no roster role or caller — reachable only through `fm_job
-# --decision-model`, which refuses anything but a `--dry-run --memory` rehearsal.
+# --decision-model`, which refuses anything but a `--dry-run --memory` rehearsal. `amazon-ergo-1-0`
+# likewise, for the Ergo decision shadow evaluation of 2026-12-02.
 
 version: 1
 
@@ -128,6 +129,27 @@ models:
     # roster role names it, so it is capability, not configuration (§7).
     adapter: openai_chat
     bedrock_id: global.openai.gpt-6.1-terra
+    chat_endpoint: runtime_openai
+    max_output_tokens: 128000
+    adaptive_thinking: false
+    effort: true
+    # Could not serve -> Opus 5.5 on Bedrock -> Opus 5.5 on the Claude CLI.
+    bedrock_fallback_model: claude-opus-5-5
+    cli_fallback_model: claude-opus-5-5
+  amazon-ergo-1-0:
+    # Amazon Ergo-1.0 (launched 2026-12-01) through its Global cross-region inference profile on
+    # bedrock-runtime's OpenAI-compatible Chat Completions, the Luna/Sol/Terra pattern. Inference
+    # profiles only (model card: no in-region id): `global.` and `us.amazon.ergo-1.0` both answer
+    # 200 on Converse and on /openai/v1/chat/completions (2026-12-02, ~10:40 IST). Text in only;
+    # 1M context; the card's and the control plane's output ceiling is 131,072 tokens (128,000
+    # here, as the GPT routes). `reasoning_effort` takes low, medium, high, xhigh and max (default
+    # medium; "none" is 400); reasoning is counted inside `max_completion_tokens`, and a small
+    # ceiling can end in `finish_reason: length` with no content, so callers keep it generous.
+    # The shadow decides at `decision` (high), Opus 5.5's live effort, for a like-for-like test.
+    # Routed for `ops/studies/m17-ergo-decision-shadow-eval-2026-12-02.md`: no roster role names
+    # it, so it is capability, not configuration (§7).
+    adapter: openai_chat
+    bedrock_id: global.amazon.ergo-1.0
     chat_endpoint: runtime_openai
     max_output_tokens: 128000
     adaptive_thinking: false
